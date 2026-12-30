@@ -3601,5 +3601,13 @@
    "gội đầu"
   ],
   "may_ve": 1
+ },
+ "ve_tien_cai_dong_ho": {
+  "ten": "tiền và cái đồng hồ",
+  "tu_khoa": [
+   "tiền",
+   "đồng hồ"
+  ],
+  "may_ve": 1
  }
 }
