@@ -3638,5 +3638,14 @@
    "đèn pin"
   ],
   "may_ve": 1
+ },
+ "ve_riu_con_dao_cai_bua": {
+  "ten": "rìu và con dao và cái búa",
+  "tu_khoa": [
+   "rìu",
+   "dao",
+   "búa"
+  ],
+  "may_ve": 1
  }
 }
