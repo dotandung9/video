@@ -3631,5 +3631,12 @@
    "đồng hồ"
   ],
   "may_ve": 1
+ },
+ "ve_den_pin": {
+  "ten": "đèn pin",
+  "tu_khoa": [
+   "đèn pin"
+  ],
+  "may_ve": 1
  }
 }
