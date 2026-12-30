@@ -3623,5 +3623,13 @@
    "máy tính"
   ],
   "may_ve": 1
+ },
+ "ve_cay_but_cai_dong_ho": {
+  "ten": "cây bút và cái đồng hồ",
+  "tu_khoa": [
+   "bút",
+   "đồng hồ"
+  ],
+  "may_ve": 1
  }
 }
