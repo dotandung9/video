@@ -3647,5 +3647,12 @@
    "búa"
   ],
   "may_ve": 1
+ },
+ "ve_cai_ban": {
+  "ten": "cái bàn",
+  "tu_khoa": [
+   "bàn"
+  ],
+  "may_ve": 1
  }
 }
