@@ -33,6 +33,9 @@ GAP = 0.32                                # nghỉ giữa các ô
 OVERVIEW = 1.15                           # lùi máy xem toàn cảnh cuối chương (ngắn + có tiếng vút để không bị hẫng)
 LEAD = 0.25
 HANDF = A + 'PatrickHand-Regular.ttf'
+PREMIUM = True
+VIDEO_TITLE = ''
+ACCENTS = [(172,68,88),(39,124,119),(169,111,48),(54,91,137)]
 
 
 def ffmpeg_exe():
@@ -149,7 +152,10 @@ def paper(w, h, seed=1):
     n = rng.normal(0, 1, (h // 4 + 1, w // 4 + 1)).astype(np.float32)
     n = cv2.resize(n, (w, h), interpolation=cv2.INTER_CUBIC)
     n = cv2.GaussianBlur(n, (0, 0), 2.5)
-    return (np.array(PAPER, np.float32)[None, None, :] + n[:, :, None] * 4.0).clip(0, 255).astype(np.uint8)
+    result=(np.array(PAPER, np.float32)[None, None, :] + n[:, :, None] * (2.1 if PREMIUM else 4.0)).clip(0,255).astype(np.uint8)
+    if PREMIUM:
+        result[38::76,38::76] = (207,210,205)
+    return result
 
 
 def over(dst, src, x, y, mult=1.0):
@@ -501,8 +507,111 @@ def build_special(b, k, ox, oy):
     return tl, [big], []
 
 
+
+# V2 educational sketchnote: balanced handwritten text, alternate clusters,
+# full-color illustrations and a brief, non-destructive image settle.
+def balanced_hand(text, size, color, maxw, maxh):
+    words = str(text).split() or ['']
+    for fs in range(int(size), 23, -2):
+        f = ImageFont.truetype(HANDF, fs)
+        lines = []
+        cur = ''
+        for w in words:
+            t = (cur + ' ' + w).strip()
+            if cur and f.getlength(t) > maxw - 18:
+                lines.append(cur); cur = w
+            else:
+                cur = t
+        lines.append(cur)
+        # Prevent a short single trailing word where a balanced reflow fits.
+        if len(lines) >= 2 and len(lines[-1].split()) == 1:
+            prev = lines[-2].split()
+            if len(prev) > 2:
+                merged = prev[-1] + ' ' + lines[-1]
+                if f.getlength(merged) <= maxw - 18:
+                    lines[-2] = ' '.join(prev[:-1]); lines[-1] = merged
+            elif len(words) >= 3 and fs > 26:
+                continue
+        widths = [f.getlength(x) for x in lines]
+        lh = int(fs * 1.18)
+        h = lh * len(lines) + int(fs * .32)
+        if max(widths, default=0) + 18 <= maxw and h <= maxh:
+            im = Image.new('RGBA',(max(20,int(max(widths,default=0))+18),max(24,h)),(0,0,0,0))
+            d = ImageDraw.Draw(im)
+            for i, line in enumerate(lines):
+                d.text(((im.width-widths[i])/2, i*lh+2), line, font=f,
+                       fill=color+(255,), stroke_width=1, stroke_fill=color+(255,))
+            return np.asarray(im).copy()
+    return fit_text(hand_text, text, 38, color, maxw-20, maxh, minsize=24)
+
+
+def premium_cell(b, k, ox, oy):
+    if b.get('kind'):
+        return build_special(b,k,ox,oy)
+    accent = ACCENTS[k % len(ACCENTS)]
+    centered = k % 3 == 0 or b['cta']
+    if b['cta']: its,(iw,ih)=logo_items()
+    elif b['image'].startswith('truong/'): its,(iw,ih)=photo_items(b['image'],k)
+    else: its,(iw,ih)=kho_items(b['image'], 510 if centered else 445, color=True)
+    # Keep even source photos inside their cell, without stretching.
+    limw,limh=(720,435) if centered else (430,565)
+    factor=min(1.0,limw/max(1,iw),limh/max(1,ih))
+    if factor < .999:
+        # Re-plan the scaled image paths rather than misalign the pen.
+        scaled=[]
+        for it in its:
+            lay=cv2.resize(it.layer,(max(1,round(it.layer.shape[1]*factor)),max(1,round(it.layer.shape[0]*factor))),interpolation=cv2.INTER_AREA)
+            if it.kind=='color':
+                m=lay[:,:,3]>30
+                res=stroke.brush(lay,m)
+                if res is not None:
+                    rev,pen=res
+                    scaled.append(Item(lay,0,0,np.where(m,rev,np.inf).astype(np.float32),pen,kind='color',weight=it.weight))
+                else: scaled.append(mk(lay,0,0,weight=it.weight))
+            else: scaled.append(mk(lay,0,0,weight=it.weight))
+        its=scaled; iw,ih=its[0].layer.shape[1],its[0].layer.shape[0]
+    title=b['big'] or ''
+    small=b['small'] or ''
+    if centered:
+        tcx=ox+CW//2
+        tlay=balanced_hand(title,130,accent,950,235)
+        ty=oy+54
+        iy=oy+345+(435-ih)//2
+        ix=ox+(CW-iw)//2
+        slay=balanced_hand(small,78,INK,900,180) if small else None
+        sy=oy+805
+    else:
+        left = (k % 3 == 1)
+        tcx=ox+(275 if left else 805)
+        ix=ox+(795 if left else 285)-iw//2
+        iy=oy+270+(465-ih)//2
+        tlay=balanced_hand(title,104,accent,475,335)
+        ty=oy+175
+        slay=balanced_hand(small,72,INK,475,285) if small else None
+        sy=min(oy+590,ty+tlay.shape[0]+100)
+    for it in its:
+        it.x,it.y=ix,iy
+        it.settle_group=True
+    titem=mk(tlay,tcx-tlay.shape[1]//2,ty,'text',weight=.4+.05*len(title))
+    items=[titem]
+    uw=min(tlay.shape[1],800)
+    ul=mk(underline(uw,accent,9),tcx-uw//2,ty+tlay.shape[0]-12,weight=.28)
+    items.append(ul)
+    items+=its
+    if slay is not None:
+        items.append(mk(slay,tcx-slay.shape[1]//2,sy,'text',weight=.32+.045*len(small)))
+    if not centered:
+        ay=oy+965
+        ax1,ax2=(ox+310,ox+770) if left else (ox+770,ox+310)
+        a=arrow(ax1,ay,ax2,ay,color=accent,width=8,bend=.08);a.weight=.24;items.append(a)
+    if b.get('num'):
+        badge=mk(num_circle(b['num'],93,accent,k+7),ox+55,oy+(260 if centered else 65),weight=.25)
+        items.insert(0,badge)
+    return items,items,[titem,ul]
 def build_cell(b, k, ox, oy, used_color):
     """Trả về (items, focus_box_items, focus_trigger_items)."""
+    if PREMIUM:
+        return premium_cell(b,k,ox,oy)
     if b.get('kind'):
         return build_special(b, k, ox, oy)
     if b['cta']:
@@ -587,7 +696,7 @@ _subcache = {}
 
 def subtitle_img(words, wi):
     global SUBF
-    key = (' '.join(words), wi)
+    key = (PREMIUM,' '.join(words), wi)
     if key in _subcache:
         return _subcache[key]
     if SUBF is None:
@@ -603,7 +712,7 @@ def subtitle_img(words, wi):
     x = 40
     for i, (w, ww) in enumerate(zip(words, ws)):
         if i == wi:
-            dd.rounded_rectangle((x - 10, 16, x + ww + 10, 88), radius=12, fill=OR)
+            dd.rounded_rectangle((x - 10, 16, x + ww + 10, 88), radius=12, fill=(39,112,108) if PREMIUM else OR)
             dd.text((x, 22), w, font=f, fill='white')
         else:
             dd.text((x, 22), w, font=f, fill=INK)
@@ -740,6 +849,20 @@ _ICON_CACHE = {}
 
 
 def top_band():
+    if PREMIUM:
+        band=np.zeros((300,W,4),np.uint8); band[:,:,:3]=PAPER
+        al=np.ones(300,np.float32);al[215:]=np.linspace(1,0,85)
+        band[:,:,3]=(al[:,None]*255).astype(np.uint8)
+        im=Image.fromarray(band); d=ImageDraw.Draw(im)
+        tag='SKETCHNOTE';f=F(24,'Bold')
+        d.rounded_rectangle((55,55,246,105),radius=24,fill=(39,124,119))
+        d.text((73,64),tag,font=f,fill='white')
+        title=VIDEO_TITLE
+        ff=F(45,'Bold')
+        while d.textlength(title,font=ff)>940 and ff.size>22:ff=F(ff.size-2,'Bold')
+        d.text((58,130),title,font=ff,fill=INK)
+        d.rounded_rectangle((58,202,238,210),radius=4,fill=(172,68,88))
+        return np.asarray(im).copy()
     band = np.zeros((300, W, 4), np.uint8); band[:, :, :3] = PAPER
     al = np.ones(300, np.float32); al[230:] = np.linspace(1, 0, 70)
     band[:, :, 3] = (al[:, None] * 255).astype(np.uint8)
@@ -761,7 +884,7 @@ def bottom_band():
 
 def ease(x):
     x = min(1.0, max(0.0, x))
-    return x * x * (3 - 2 * x)
+    return x*x*x*(x*(x*6-15)+10) if PREMIUM else x*x*(3-2*x)
 
 
 def lerp(a, b, u):
@@ -773,7 +896,7 @@ class Chapter:
     def __init__(self, blocks, first, last):
         self.blocks = blocks
         n = len(blocks)
-        self.cols = COLS if n > 4 else 2
+        self.cols = 2 if PREMIUM else (COLS if n > 4 else 2)
         self.rows = math.ceil(n / self.cols)
         self.snake = []
         for i in range(n):
@@ -831,7 +954,7 @@ class Chapter:
                 self.ends.append(times[k][1] + 0.35)
         self.fev = {}
         for k, items in enumerate(self.cells):
-            hook = self.first and k == 0
+            hook = self.first and k == 0 and not PREMIUM
             if hook:                                            # chữ ô đầu hiện sẵn: giữ người xem từ giây đầu
                 txt = [it for it in items[1:] if it.kind == 'line' and it.weight > 0.31 and it.layer.shape[0] > 60 and it.hand]
                 for it in txt:
@@ -840,17 +963,26 @@ class Chapter:
                 win0, win1 = self.starts[0] + 0.05, self.ends[0] - 0.4
             else:
                 draw = items
-                win0, win1 = self.starts[k] + (0.5 if k > 0 else 0.15), self.ends[k] - 0.3
+                win0, win1 = self.starts[k] + (0.35 if k > 0 else 0.12), self.ends[k] - (0.48 if PREMIUM else 0.3)
                 if k in self.conns:
                     c = self.conns[k]; c.t0, c.t1 = self.starts[k] + 0.05, self.starts[k] + 0.45
             tot = sum(it.weight for it in draw) or 1
-            span = max(0.8, win1 - win0)
-            rate = min(1.0, span / (tot * 0.55)) * 0.55
+            span = max(0.12 if PREMIUM else 0.8, win1 - win0)
+            rate = span / tot if PREMIUM else min(1.0, span / (tot * 0.55)) * 0.55
             t = win0
             for it in draw:
                 d = it.weight * rate
                 it.t0, it.t1 = t, t + d
                 t += d
+            if PREMIUM:
+                moving=[it for it in items if getattr(it,'settle_group',False)]
+                if moving:
+                    st=max(i.t1 for i in moving)
+                    en=min(self.ends[k],st+.42)
+                    for i in moving:
+                        i.settle_start=st
+                        i.settle_end=max(st,en)
+                        i.bake_at=i.settle_end
             fb, ft = self.focus[k]
             if ft and not self.blocks[k]['cta']:
                 x0 = min(i.x for i in fb); y0 = min(i.y for i in fb)
@@ -884,9 +1016,9 @@ class Chapter:
             return lerp(self.center(last_main) + (1.0,), full, ease((t - zout) / 1.1))
         k = max(i for i, s in enumerate(self.starts) if s <= t + 1e-6)
         dur = max(0.5, self.ends[k] - self.starts[k])
-        c = self.center(k) + (1.0 + 0.04 * ease((t - self.starts[k]) / dur),)
+        c = self.center(k) + ((.91 + .035 * ease((t-self.starts[k])/dur)) if PREMIUM else (1.0 + 0.04 * ease((t - self.starts[k]) / dur)),)
         if k > 0 and t < self.starts[k] + 0.5:
-            return lerp(self.center(k - 1) + (1.0,), self.center(k) + (1.0,), ease((t - self.starts[k]) / 0.5))
+            base=.91 if PREMIUM else 1.0; return lerp(self.center(k-1)+(base,),self.center(k)+(base,),ease((t-self.starts[k])/.5))
         fe = self.fev.get(k)
         if fe:
             f0, f1, fx, fy, fs = fe
@@ -900,14 +1032,25 @@ class Chapter:
     def frame(self, t):
         """Trả về (khung hình RGB, vị trí tay hoặc None)."""
         for it in self.all:
-            if not it.baked and it.t1 <= t and it.t0 >= 0:
+            if not it.baked and getattr(it,'bake_at',it.t1) <= t and it.t0 >= 0:
                 over(self.board, it.layer, it.x, it.y); it.baked = True
         work = self.board
-        active = [it for it in self.all if not it.baked and it.t0 <= t < it.t1]
+        active = [it for it in self.all if not it.baked and it.t0 <= t < getattr(it,'bake_at',it.t1)]
         if active:
             work = self.board.copy()
             for it in active:
-                over(work, it.part((t - it.t0) / max(1e-3, it.t1 - it.t0)), it.x, it.y)
+                progress=min(1.0,(t-it.t0)/max(1e-3,it.t1-it.t0))
+                layer=it.part(progress)
+                x,y=it.x,it.y
+                st,en=getattr(it,'settle_start',float('inf')),getattr(it,'settle_end',float('inf'))
+                if PREMIUM and progress>=1 and st<=t<en and en>st:
+                    u=(t-st)/(en-st)
+                    bounce=math.sin(math.pi*u)**2
+                    q=1.0+.055*bounce
+                    h,w=layer.shape[:2]
+                    layer=cv2.resize(layer,(round(w*q),round(h*q)),interpolation=cv2.INTER_LINEAR)
+                    x-=int((layer.shape[1]-w)/2); y-=int((layer.shape[0]-h)/2+11*bounce)
+                over(work,layer,x,y)
         cx, cy, s = self.camera(t)
         if abs(s - 1.0) < 1e-4:
             x0, y0 = int(cx - SCX), int(cy - SCY)
@@ -923,7 +1066,7 @@ class Chapter:
         hand = None
         if s >= 0.9:
             for it in active:
-                if it.hand:
+                if it.hand and t < it.t1:
                     p = (t - it.t0) / max(1e-3, it.t1 - it.t0)
                     px, py = stroke.pen_at(it.pen, p)
                     lift = stroke.pen_lift(it.pen, p) if it.kind == 'color' else 0.0
@@ -935,6 +1078,26 @@ class Chapter:
 def make_cover(b, title, outpath):
     """Ảnh bìa 9:16. Lưới hồ sơ TikTok chỉ hiện phần giữa 3:4 (y 240..1680), nên chữ và hình đặt gọn trong đó;
     đáy phần đó tối dần để số lượt xem màu trắng đọc rõ."""
+    if PREMIUM:
+        im=Image.fromarray(paper(W,H,seed=7)).convert('RGBA')
+        d=ImageDraw.Draw(im)
+        d.rounded_rectangle((95,285,W-95,355),radius=35,fill=(39,124,119))
+        f=F(31,'Bold')
+        tag='SKETCHNOTE'
+        d.text(((W-d.textlength(tag,font=f))/2,302),tag,font=f,fill='white')
+        headline=balanced_hand(title,155,RED,920,360)
+        yy=410
+        im.alpha_composite(Image.fromarray(headline),((W-headline.shape[1])//2,yy))
+        yy+=headline.shape[0]+22
+        uw=min(800,headline.shape[1]);line=underline(uw,RED,10)
+        im.alpha_composite(Image.fromarray(line),((W-uw)//2,yy));yy+=70
+        img=b.get('image','')
+        if img and img!='logo' and not img.startswith('@'):
+            pic=Image.open(A+(img if img.startswith('truong/') else 'kho/'+img+'.png')).convert('RGBA')
+            pic.thumbnail((820,max(100,1575-yy)),Image.LANCZOS)
+            im.alpha_composite(pic,((W-pic.width)//2,yy+(max(0,1575-yy-pic.height))//2))
+        im.convert('RGB').save(outpath,quality=94)
+        return outpath
     im = Image.fromarray(paper(W, H, seed=7)).convert('RGBA')
     d = ImageDraw.Draw(im)
     # nhãn chủ đề
@@ -1050,17 +1213,22 @@ def qa_check(job, blocks, chapters, timeline, out_mp4, total, sr, tail):
 
 # =========================================================== chính
 def make(job, outdir):
+    global PREMIUM, VIDEO_TITLE, PAPER, INK, RED, OR, BLUE
+    PREMIUM=str(job.get('style','premium')).lower()!='classic'
+    PAPER,INK,RED,OR,BLUE=((249,247,239),(32,52,72),(172,68,88),(194,139,60),(39,124,119)) if PREMIUM else ((247,243,233),(38,36,34),(206,40,44),(236,124,22),(32,70,170))
     os.makedirs(outdir, exist_ok=True)
     work = os.path.join(outdir, 'tmp'); os.makedirs(work, exist_ok=True)
     d = KB.parse(job.get('script', ''))
     blocks = [b for b in d['blocks'] if b['say'] or b['big']]
+    VIDEO_TITLE=d.get('title') or (blocks[0]['big'] if blocks else '')
     if not blocks:
         raise RuntimeError('Kịch bản trống.')
-    if not any(b['cta'] for b in blocks):
+    if not any(b['cta'] for b in blocks) and (not PREMIUM or job.get('cta',True)):
         blocks.append({'big': 'Inbox Du Học Hải Dương', 'small': '', 'num': None, 'img': 'logo', 'cta': True,
                        'say': 'Cần tư vấn, inbox Du Học Hải Dương nhé.'})
-    cta = [b for b in blocks if b['cta']][-1]
-    blocks = [b for b in blocks if not b['cta']] + [cta]           # ô kết luôn ở cuối
+    ctas=[b for b in blocks if b['cta']]
+    if ctas:
+        blocks=[b for b in blocks if not b['cta']]+[ctas[-1]]           # ô kết luôn ở cuối
     used = []
     school = d.get('school') or job.get('school') or ''
     for b in blocks:
@@ -1080,11 +1248,11 @@ def make(job, outdir):
     phone = (job['phone'] if 'phone' in job else DEFAULT_PHONE).strip()
     want_cta = job.get('cta', True)
     last = blocks[-1]
-    if want_cta or phone:                                          # ô kết luôn: Inbox Du Học Hải Dương + hotline
+    if last.get('cta') and (want_cta or phone):                                          # ô kết luôn: Inbox Du Học Hải Dương + hotline
         if not re.match(r'(?i)\s*(bình luận|comment)\s+\S', last['big']):    # "Bình luận SÙNG HỮU": giữ từ khóa trên bảng
             last['big'] = 'Inbox Du Học Hải Dương'
         last['small'] = phone or last['small']
-    if want_cta:                                                   # tự thêm lời nhắc thả tim / lưu / theo dõi nếu chưa có
+    if want_cta and last.get('cta'):                               # tự thêm lời nhắc thả tim / lưu / theo dõi nếu chưa có
         low = last['say'].lower()
         if 'theo dõi' not in low and 'thả tim' not in low:
             last['say'] = last['say'].rstrip() + ' Thả tim, lưu video và theo dõi kênh để biết thêm nhiều thông tin hữu ích nhé.'
@@ -1158,7 +1326,7 @@ def make(job, outdir):
         log('Chương', ci + 1, ':', len(ch.blocks), 'ô')
         n = len(ch.blocks)
         colored = {n - 2} if ch.last and n >= 3 else set()
-        if job.get('mau') == 'het':                                # tô màu tất cả các ô (trừ ô kết)
+        if PREMIUM or job.get('mau') == 'het':                                # tô màu tất cả các ô (trừ ô kết)
             colored = {k for k, b in enumerate(ch.blocks) if not b['cta']}
         ch.build(colored)
         ch.schedule(ch.times)
@@ -1201,8 +1369,8 @@ def make(job, outdir):
         if ci + 1 < len(chapters) and tm > ch.t_end - 0.55:        # sang bảng mới: trượt ngang
             u = ease((tm - (ch.t_end - 0.55)) / 0.55)
             nx_, _ = chapters[ci + 1].frame(chapters[ci + 1].t_begin)
-            off = int(W * u)
-            fr = np.concatenate([fr[:, off:], nx_[:, :off]], axis=1) if off > 0 else fr
+            off = int((H if PREMIUM else W) * u)
+            fr = (np.concatenate([fr[off:,:,:],nx_[:off,:,:]],axis=0) if PREMIUM else np.concatenate([fr[:,off:],nx_[:,:off]],axis=1)) if off > 0 else fr
             hand = None
         if hand:
             im, sh, tip = HAND if hand[0] != 'color' else HAND_C
@@ -1236,7 +1404,7 @@ def make(job, outdir):
     kiem_tra = qa_check(job, blocks, chapters, timeline, out_mp4, total, sr, TAIL)
     slug = re.sub(r'[^a-z0-9]+', '-', KB.khong_dau(title)).strip('-')[:60] or 'video'
     info = {'ok': True, 'file': f'{slug}.mp4', 'title': title, 'source': d.get('source', ''),
-            'seconds': round(total, 1), 'cells': len(blocks), 'images': [b['image'] for b in blocks],
+            'style': 'premium' if PREMIUM else 'classic', 'seconds': round(total, 1), 'cells': len(blocks), 'images': [b['image'] for b in blocks],
             'warnings': d['warnings'], 'voice': USED_VOICE[0] or job.get('voice') or 'auto:nam', 'voices': VOICES,
             'script': job.get('script', '')[:60000], 'kiem_tra': kiem_tra, 'nhac': job.get('nhac', 'nhe_nhang')}
     json.dump(info, open(os.path.join(outdir, 'info.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
