@@ -3661,5 +3661,13 @@
    "phòng họp"
   ],
   "may_ve": 1
+ },
+ "ve_micro_to_giay": {
+  "ten": "micro và tờ giấy",
+  "tu_khoa": [
+   "micro",
+   "giấy"
+  ],
+  "may_ve": 1
  }
 }
