@@ -265,6 +265,7 @@ window.CANH = { o: 'kb', cho: '#choCanh', doi: () => { dung(); return doc(); }, 
   tai: async (d, ten) => { const id = 'tu_' + boDau(ten).slice(0, 34), moi = { ten, k: '', amb: 'phong' }; await api('/api/kc/nen', { id, b64: d, moi }); KC.themNen([{ id, ...moi }]); if (NEN_CO) NEN_CO.add(id); for (const k of Object.keys(KC.KHO)) if (k === 'p:' + id || k === 'p:' + id + ':dem') delete KC.KHO[k]; return ten; },
   moi: c => (CHE === 'doi' ? c.split('\n').filter(l => /^\s*(THỜI GIAN|CẢNH)/i.test(l)).join('\n') : (c.match(/^\s*CẢNH\s*:.*$/im) || ['CẢNH: bếp nhà quê | Nam'])[0].trim()) + '\nKỂ: Viết câu kể mới ở đây.',
   luat: () => { const t = KC.tuDien(); return `- Dạng dòng: "CẢNH: nơi, lúc | người có mặt", "KỂ: lời người kể", "Tên (cảm xúc, hành động): lời thoại", "[Tên: hành động, cảm xúc]" đặt ngay trước câu để nhân vật diễn đúng câu đó, "CẬN: đồ vật" để quay cận.
+- Lệnh CẬN: tên đồ vật đặt NGAY TRƯỚC câu KỂ hoặc lời thoại cần cận; không đặt sau câu cuối. Đồ vật mới phải khai báo đúng HÌNH tên đồ vật: <svg viewBox="0 0 600 600">...</svg>. Không dùng HÌNH: tên = mô tả văn xuôi. Chỉ sửa cảnh được yêu cầu, giữ nguyên các cảnh trước và sau.
 - Mỗi câu tối đa 18 chữ. Câu nào cũng phải có hình đi kèm: ai đang làm gì.
 - NƠI có sẵn: ${t.canh.join(', ')}.
 - HÀNH ĐỘNG có sẵn: ${t.hanh.join(', ')}.
